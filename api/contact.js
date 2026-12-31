@@ -17,6 +17,22 @@ const field = (label, value) =>
        <td style="padding:8px 0;color:${INK};font-size:15px">${esc(value)}</td></tr>`
     : '';
 
+// Signs that an inquiry is spam. Flagged inquiries are still emailed to us, marked as possible
+// spam, so a wrong guess never loses a customer. They get no auto-reply and are not counted as leads.
+const MIN_FILL_MS = 3000;
+const LINK = /https?:\/\/|www\./i;
+
+export function spamSigns(b) {
+  const signs = [];
+  // Sent by the form's script; absent without JavaScript or on a page opened before this was added.
+  if (typeof b.elapsed_ms === 'number' && b.elapsed_ms < MIN_FILL_MS) signs.push('sent within 3 seconds');
+  if ([b.name, b.phone, b.location].some((v) => LINK.test(String(v || '')))) signs.push('link in a contact field');
+  // Plain links in the message are fine: the form invites inspiration links.
+  if (/<a\s|\[url/i.test(String(b.message || ''))) signs.push('link code in the message');
+  if (String(b.phone || '').replace(/\D/g, '').length < 7) signs.push('phone number too short');
+  return signs;
+}
+
 async function sendEmail(apiKey, payload) {
   const res = await fetch(RESEND_URL, {
     method: 'POST',
@@ -32,15 +48,19 @@ export default async function handler(req, res) {
   }
 
   const wantsJson = (req.headers.accept || '').includes('application/json');
-  const finish = (ok) =>
+  // counted: false tells the page to thank the visitor without recording a lead
+  const finish = (ok, counted = true) =>
     wantsJson
-      ? res.status(ok ? 200 : 500).json({ ok })
+      ? res.status(ok ? 200 : 500).json(ok && !counted ? { ok, counted } : { ok })
       : res.redirect(303, ok ? '/thank-you/' : '/contact/?error=1');
 
   const b = req.body || {};
 
-  // honeypot: bots fill the hidden "company" field — pretend success
-  if (b.company) return finish(true);
+  // honeypot: bots fill the hidden "company" field — pretend success, but don't count a lead
+  if (b.company) {
+    console.log('Inquiry dropped: hidden field was filled');
+    return finish(true, false);
+  }
 
   const name = String(b.name || '').trim().slice(0, 200);
   const phone = String(b.phone || '').trim().slice(0, 60);
@@ -62,11 +82,14 @@ export default async function handler(req, res) {
     return finish(false);
   }
 
+  const signs = spamSigns(b);
+  if (signs.length) console.log('Inquiry flagged as possible spam:', signs.join(', '));
+
   const lead = {
     from: FROM,
     to: [TO],
     ...(email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? { reply_to: email } : {}),
-    subject: `New project inquiry — ${name}${location ? ` (${location})` : ''}`,
+    subject: `${signs.length ? '[Possible spam] ' : ''}New project inquiry — ${name}${location ? ` (${location})` : ''}`,
     html: `
       <div style="font-family:Georgia,serif;max-width:560px;margin:0 auto;padding:32px 24px;color:${INK}">
         <p style="font-size:11px;letter-spacing:3px;text-transform:uppercase;color:${BRASS};margin:0 0 6px">New Lead — vegasvoguewoodworks.com</p>
@@ -78,6 +101,7 @@ export default async function handler(req, res) {
           ${field('Project', projectType)}
           ${field('Budget', budget)}
           ${field('Message', message)}
+          ${field('Possible spam', signs.join(', '))}
         </table>
         <p style="margin-top:28px"><a href="tel:${esc(phone.replace(/[^+\d]/g, ''))}" style="background:${BRASS};color:${INK};text-decoration:none;padding:12px 24px;font-family:Arial,sans-serif;font-size:12px;letter-spacing:2px;text-transform:uppercase">Call ${esc(name)}</a></p>
       </div>`,
@@ -89,6 +113,8 @@ export default async function handler(req, res) {
     console.error('Lead email failed:', err);
     return finish(false);
   }
+
+  if (signs.length) return finish(true, false);
 
   // auto-reply to the customer (best effort — never fails the submission)
   if (email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {

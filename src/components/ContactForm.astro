@@ -6,7 +6,7 @@ import { BUSINESS } from '@/data/business';
   <p class="success-eyebrow">Request Received</p>
   <h3>Thank you — we'll be in touch within one business day.</h3>
   <p class="success-note">
-    Check your inbox for a confirmation. If your project is urgent, call or WhatsApp
+    If your project is urgent, call or WhatsApp
     <a href={BUSINESS.phoneHref}>{BUSINESS.phone}</a> — you'll reach our design team directly.
   </p>
 </div>
@@ -78,6 +78,7 @@ import { BUSINESS } from '@/data/business';
 
 <style>
   .contact-form { display: flex; flex-direction: column; gap: 18px; }
+  .contact-form[hidden] { display: none; }
   .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
   label { display: flex; flex-direction: column; gap: 7px; }
   label span {
@@ -175,10 +176,16 @@ import { BUSINESS } from '@/data/business';
       const res = await fetch(form.action, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify(Object.fromEntries(new FormData(form))),
+        body: JSON.stringify({
+          ...Object.fromEntries(new FormData(form)),
+          elapsed_ms: Math.round(performance.now()),
+        }),
       });
-      if (!res.ok || (await res.json()).ok !== true) throw new Error('Submission failed');
-      completeInquiry();
+      const result = await res.json();
+      if (!res.ok || result.ok !== true) throw new Error('Submission failed');
+      // Likely spam: thank the visitor here, without a lead event or a visit to /thank-you/.
+      if (result.counted === false) showSuccess();
+      else completeInquiry();
     } catch {
       showError();
     }
