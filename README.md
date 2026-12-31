@@ -44,7 +44,7 @@ rankings or leads:
    - Create an API key and set it as the `RESEND_API_KEY` environment variable in the
      Vercel project settings.
    - Leads go to mert@vegasvoguewoodworks.com; customers get a branded auto-reply.
-   - Spam: honeypot field server-side; add Cloudflare Turnstile later if bots get through.
+   - Spam: inquiries that fill the hidden field are dropped; ones that look like spam are emailed marked `[Possible spam]`, with no auto-reply. Neither counts as a lead; add Cloudflare Turnstile later if bots get through.
    - Test a submission before and after go-live.
 2. **Deploy — Vercel**: import the GitHub repo at vercel.com/new (framework auto-detects
    Astro; build `npm run build`, output `dist/`). `vercel.json` carries the 301 redirect
